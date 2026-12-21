@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["modal==1.5.1"]
+# dependencies = ["modal==1.5.1", "pyyaml==6.0.2"]
 # ///
 """Control the Minecraft server on Modal.
 
@@ -11,7 +11,9 @@
   ./mc cmd "op NAME"    run a server console command
   ./mc logs             follow the server log
   ./mc backup           download the newest world snapshot to ./backups
-  ./mc deploy           apply changes made in server.py (then stop and start)
+  ./mc deploy           upload changes without starting (start does this too)
+
+Settings live in config.yaml. After editing it, run ./mc stop and ./mc start.
 """
 
 import os
@@ -21,16 +23,21 @@ import sys
 import time
 from pathlib import Path
 
-# Modal profile to use, as listed by `modal profile list`. Empty means your active one.
-PROFILE = ""
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+
+import yaml
+
+try:  # the Modal profile must be chosen before modal is imported
+    PROFILE = ((yaml.safe_load((HERE / "config.yaml").read_text()) or {}).get("modal") or {}).get("profile")
+except (OSError, yaml.YAMLError, AttributeError):
+    PROFILE = None  # server.py reports the real problem below
 if PROFILE:
     os.environ["MODAL_PROFILE"] = PROFILE  # leaves your active Modal profile alone
 
 import modal
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.dont_write_bytecode = True
 from server import ACCEPT_EULA, APP, commands, launch, state, volume
 
 
@@ -51,6 +58,18 @@ def modal_cli(*args):
     return subprocess.run([sys.executable, "-m", "modal", *args], cwd=HERE).returncode
 
 
+def deploy(quiet=False):
+    """Upload server.py and config.yaml to Modal."""
+    result = subprocess.run(
+        [sys.executable, "-m", "modal", "deploy", "server.py"], cwd=HERE,
+        capture_output=quiet, text=True,
+    )
+    if result.returncode:
+        sys.exit((result.stdout + result.stderr) if quiet else "deploy failed")
+    if quiet:
+        print("config uploaded")
+
+
 def status():
     if not running():
         old = state.get("status") or "never started"
@@ -61,8 +80,9 @@ def status():
 
 def start():
     if not ACCEPT_EULA:
-        sys.exit("Set ACCEPT_EULA = True in server.py to accept the Minecraft EULA: https://aka.ms/MinecraftEULA")
+        sys.exit("Set accept_eula: true in config.yaml to accept the Minecraft EULA: https://aka.ms/MinecraftEULA")
     if not running():
+        deploy(quiet=True)
         commands.clear(all=True)
         launch(modal.Function.from_name(APP, "serve"))
         print("starting, usually takes a minute or two...")
@@ -117,7 +137,7 @@ def backup():
 ACTIONS = {
     "start": start, "status": status, "stop": stop, "cmd": cmd, "backup": backup,
     "logs": lambda: modal_cli("app", "logs", APP, "-f"),
-    "deploy": lambda: sys.exit(modal_cli("deploy", "server.py")),
+    "deploy": deploy,
 }
 
 if __name__ == "__main__":

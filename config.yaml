@@ -1,0 +1,227 @@
+# =============================================================================
+#  Minecraft server on Modal: every setting lives in this file.
+#
+#  After editing, apply it with:   ./mc stop   then   ./mc start
+#  If something is wrong, ./mc start says which setting and does not start.
+#
+#  YAML tips: keep the two-space indentation, write true/false without quotes,
+#  and put text containing ":" or "#" in quotes, e.g. motd: "Welcome: have fun".
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# EULA
+# Read the Minecraft EULA: https://aka.ms/MinecraftEULA
+# Set this to true only if you accept it. The server will not start until you do.
+# -----------------------------------------------------------------------------
+accept_eula: true
+
+
+# -----------------------------------------------------------------------------
+# Modal: where the server runs and how big the machine is
+# Price per hour ≈ (cpu × $0.047 + memory_gb × $0.008) × region multiplier.
+# The defaults (2 cores, 8 GB, region jp at 1.75x) come to about $0.28/hour,
+# billed only while the server is on.
+# -----------------------------------------------------------------------------
+modal:
+  # Modal profile from `modal profile list`. Empty = whichever one is active.
+  profile: ""
+
+  # Name of the Modal app. Also prefixes its storage (<name>-world, -state,
+  # -commands). Use a different name to run a second, separate server.
+  # Changing it later starts with an empty world: the old one stays under the old name.
+  app_name: minecraft
+
+  # Region the server runs in. Pick the one nearest your players.
+  # Raw TCP goes through Modal's nearest relay; for Asia that is Tokyo, so
+  # "jp" gives lower ping than "ap-southeast", even from Southeast Asia.
+  #   Narrow (1.75x price): us-east us-central us-south us-west eu-west eu-north
+  #                         eu-south ap-northeast ap-southeast ap-south jp kr au in
+  #                         uk ca me sa af mx
+  #   Broad  (1.15x price): us  eu  ap
+  #   null   (base price):  anywhere Modal has room (ping can be much worse)
+  region: jp
+
+  # CPU in physical cores (1 core = 2 vCPUs). "cpu" is always reserved and
+  # billed; the server may burst up to "cpu_max" when busy.
+  # Minecraft's main game loop uses one core; the rest helps chunk loading,
+  # world generation and networking.
+  cpu: 2
+  cpu_max: 4
+
+  # Memory in GB. "memory_gb" is reserved and billed; "memory_max_gb" is a
+  # hard limit (above it the server is killed). Rough guide: 6 GB for a few
+  # friends, 8 GB for 10-20 players, 12+ GB for heavy mods or big farms.
+  memory_gb: 8
+  memory_max_gb: 10
+
+  # true = Modal never moves the server to another machine mid-game, at 3x
+  # the CPU and memory price. false = rare moves: the world is saved, the
+  # server comes back by itself within a minute or two, and the address changes.
+  nonpreemptible: false
+
+
+# -----------------------------------------------------------------------------
+# Java: memory and tuning for the Minecraft process
+# -----------------------------------------------------------------------------
+jvm:
+  # Memory Minecraft itself may use. Keep it at least 2 GB below
+  # modal.memory_gb, because Java needs room outside the heap.
+  heap_gb: 5
+
+  # Garbage-collector tuning recommended by PaperMC (fewer lag spikes).
+  # Leave it on unless you know you want different flags.
+  use_recommended_flags: true
+
+  # Extra Java options, added after the ones above. Example:
+  #   extra_flags:
+  #     - -Dfile.encoding=UTF-8
+  extra_flags: []
+
+
+# -----------------------------------------------------------------------------
+# Server lifecycle and backups
+# -----------------------------------------------------------------------------
+server:
+  # Stop automatically when nobody has been online for this long, to save credits.
+  idle_shutdown_minutes: 20
+
+  # Save the world to Modal storage this often while people are playing (it is
+  # also saved on every stop). The most play time a sudden crash can lose.
+  snapshot_every_minutes: 5
+
+  # How many world backups to keep. Older ones are deleted. Download the newest
+  # with ./mc backup.
+  keep_snapshots: 12
+
+  # Modal stops any run after 24 hours, so the server restarts itself before
+  # that (players see a short disconnect and the address changes). 1 to 23.5.
+  restart_every_hours: 23
+
+
+# -----------------------------------------------------------------------------
+# Players: applied every time the server starts
+# Use exact Minecraft usernames. This only adds people: to remove someone, use
+# ./mc cmd "deop NAME" or ./mc cmd "whitelist remove NAME" and delete them here.
+# -----------------------------------------------------------------------------
+players:
+  # Admins: can use every command (/gamemode, /tp, /ban, ...).
+  operators: []
+  #   - Steve
+  #   - Alex
+
+  # Allowed players when properties.white-list is true.
+  whitelist: []
+  #   - Steve
+
+
+# -----------------------------------------------------------------------------
+# Minecraft version and mods
+# Changing anything here rebuilds the server image (a few minutes, once).
+# Run ./mc backup before changing the version: worlds can't be downgraded.
+# -----------------------------------------------------------------------------
+minecraft:
+  version: "26.4.1"
+  # Fabric versions from https://fabricmc.net/develop/
+  fabric_loader: "0.20.1"
+  fabric_installer: "1.1.2"
+
+  # Fabric server mods: direct https links to .jar files, built for the version
+  # above. Get them from modrinth.com (Versions tab, then copy the download
+  # link). Players don't need these mods; they are server-side only.
+  mods:
+    # Lithium: faster game logic, same vanilla behavior
+    - https://cdn.modrinth.com/data/gvQqBUqZ/versions/8yeb3Imo/lithium-fabric-0.27.1%2Bmc26.4.jar
+    # FerriteCore: lower memory use
+    - https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar
+
+
+# -----------------------------------------------------------------------------
+# server.properties: every Minecraft server setting
+# Full reference: https://minecraft.wiki/w/Server.properties
+# Applied on every start, so change them here, not on the server.
+# A few are managed for you and can't be set here: server-port, server-ip,
+# rcon, query and the management server (the Modal tunnel depends on them).
+# -----------------------------------------------------------------------------
+properties:
+
+  # ---- Server list -----------------------------------------------------------
+  motd: Minecraft 26.4.1 on Modal      # message under the name in the server list
+  max-players: 20                      # extra players get "server is full"
+  hide-online-players: false           # true = don't show who's online in the server list
+  enable-status: true                  # false = server appears offline in the list (joining still works)
+  enable-legacy-status: true           # answer server-list pings from very old clients
+  status-contact-details: ""           # contact info shown to players in some menus
+  bug-report-link: ""                  # link shown on the in-game "report bug" screen
+
+  # ---- Who can join ----------------------------------------------------------
+  # true  = players must own Minecraft (Mojang/Microsoft login).
+  # false = also lets in players without an account (TLauncher, Legacy Launcher),
+  #         but then names aren't verified: anyone can join as anyone, including
+  #         an operator. Decide before playing: switching changes player UUIDs,
+  #         so inventories and stats don't carry over.
+  online-mode: true
+  enforce-secure-profile: true         # require signed chat; set false when online-mode is false
+  white-list: false                    # true = only players in players.whitelist can join
+  enforce-whitelist: false             # true = kick online players who aren't whitelisted when it reloads
+  prevent-proxy-connections: false     # kick players whose IP doesn't match Mojang's records
+  accepts-transfers: false             # allow players to be transferred here from another server
+  player-idle-timeout: 0               # kick players idle this many minutes (0 = never)
+  log-ips: true                        # write player IP addresses to the log
+
+  # ---- Gameplay --------------------------------------------------------------
+  gamemode: survival                   # survival, creative, adventure or spectator
+  force-gamemode: false                # true = put players back into "gamemode" every time they join
+  difficulty: hard                     # peaceful, easy, normal or hard
+  hardcore: false                      # true = players become spectators when they die
+  allow-flight: false                  # true = don't kick survival players for flying (needed by some mods)
+  spawn-protection: 0                  # blocks around spawn only operators can edit (0 = off)
+  pause-when-empty-seconds: 60         # pause the game this long after the last player leaves (0 = never)
+
+  # ---- World (only used when the world is first created) ---------------------
+  # To make a new world with different settings, change app_name (the old world
+  # stays under the old name) or delete the <app_name>-world volume on Modal.
+  level-name: world                    # folder name of the world
+  level-seed: ""                       # empty = random seed
+  level-type: minecraft:normal         # minecraft:normal, minecraft:flat, minecraft:large_biomes or minecraft:amplified
+  generate-structures: true            # villages, temples, strongholds and so on
+  generator-settings: "{}"             # JSON for custom flat worlds; leave as {} otherwise
+  max-world-size: 29999984             # world border radius in blocks
+  initial-enabled-packs: vanilla       # data packs enabled in a new world
+  initial-disabled-packs: ""           # data packs disabled in a new world
+
+  # ---- Performance -----------------------------------------------------------
+  view-distance: 10                    # chunks sent to players (2-32); biggest effect on lag and memory
+  simulation-distance: 8               # chunks around players where mobs and crops are active (3-32)
+  entity-broadcast-range-percentage: 100  # how far away entities are shown (10-1000 %)
+  max-tick-time: 60000                 # ms one tick may take before the watchdog stops the server (-1 = off)
+  network-compression-threshold: 256   # compress packets bigger than this (bytes); -1 = off
+  rate-limit: 0                        # kick players sending more packets per second than this (0 = off)
+  max-chained-neighbor-updates: 1000000  # limit on chained block updates (stops some lag machines)
+  sync-chunk-writes: false             # false is safe here: the snapshots provide durability
+  region-file-compression: deflate     # deflate, lz4 or none
+  use-native-transport: true           # faster Linux networking
+
+  # ---- Chat and commands -----------------------------------------------------
+  chat-spam-threshold-seconds: 10      # anti-spam window for chat
+  command-spam-threshold-seconds: 10   # anti-spam window for commands
+  op-permission-level: 4               # power of operators: 1 to 4 (4 = everything)
+  function-permission-level: 2         # power of data-pack functions: 1 to 4
+  broadcast-console-to-ops: true       # show console command output to online operators
+  broadcast-rcon-to-ops: true
+  text-filtering-config: ""
+  text-filtering-version: 0
+
+  # ---- Resource pack ---------------------------------------------------------
+  resource-pack: ""                    # direct download link to a .zip resource pack
+  resource-pack-sha1: ""               # its SHA-1 checksum (recommended, so clients cache it)
+  resource-pack-id: ""                 # a UUID for the pack (optional)
+  resource-pack-prompt: ""             # message shown when offering the pack
+  require-resource-pack: false         # true = players who decline it are disconnected
+
+  # ---- Advanced: leave these as they are unless you know you need them ------
+  enable-code-of-conduct: false
+  allowed-connection-ids: ""
+  key-rotation-period-seconds: 60
+  status-heartbeat-interval: 0
+  enable-jmx-monitoring: false

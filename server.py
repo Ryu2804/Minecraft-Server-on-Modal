@@ -1,6 +1,6 @@
-"""Minecraft 26.4.1 (Fabric + performance mods) on Modal. Use ./mc to control it.
+"""Minecraft on Modal (Fabric + performance mods). Use ./mc to control it.
 
-Everything you are likely to change is in the settings block below.
+All settings live in config.yaml next to this file; you should not need to edit this one.
 """
 
 import os
@@ -13,56 +13,157 @@ import time
 from pathlib import Path
 
 import modal
+import yaml
 
-# ---------------------------------------------------------------- settings
-# Set this to True only if you have read and accept the Minecraft EULA:
-# https://aka.ms/MinecraftEULA  The server refuses to start until you do.
-ACCEPT_EULA = False
-
-APP = "minecraft"  # also prefixes the Modal volume, dict and queue names
-MC_VERSION = "26.4.1"
-FABRIC_LOADER = "0.20.1"
-FABRIC_INSTALLER = "1.1.2"
-MODS = [
-    "https://cdn.modrinth.com/data/gvQqBUqZ/versions/8yeb3Imo/lithium-fabric-0.27.1%2Bmc26.4.jar",
-    "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
-]
-
-# Pick the region nearest your players. Modal's TCP relay for Asia is in Tokyo,
-# so "jp" beats "ap-southeast" even for players in Southeast Asia. Other values:
-# "us-east", "us-west", "eu-west", "uk", "au", ... (narrow regions cost 1.75x,
-# broad ones like "us" or "eu" 1.15x, None means anywhere at base price).
-REGION = "jp"
-CPU = (2.0, 4.0)  # physical cores: reserved, burst limit
-MEMORY = (8192, 10240)  # MiB: reserved, hard limit
-HEAP = "5G"
-
-IDLE_MINUTES = 20  # shut down after this long with nobody online
-SNAPSHOT_MINUTES = 5  # most play time a hard crash can lose
-KEEP_SNAPSHOTS = 12
-MAX_SESSION_HOURS = 23  # Modal kills functions at 24h; hand over before that
-
-# Applied on every start, so change them here rather than on the server.
-PROPERTIES = {
-    "motd": "Minecraft 26.4.1 on Modal",
-    "server-port": 25565,
-    "max-players": 20,
-    # "false" lets players without a Mojang account in (TLauncher, Legacy Launcher),
-    # but then anyone can join under any name, including an operator's.
-    "online-mode": "true",
-    "white-list": "false",
-    "difficulty": "hard",
-    "gamemode": "survival",
-    "view-distance": 10,
-    "simulation-distance": 8,
-    "spawn-protection": 0,
-    "sync-chunk-writes": "false",  # safe here: durability comes from snapshots
-    "enable-rcon": "false",
-    "enable-query": "false",
-    "management-server-enabled": "false",
+# ---------------------------------------------------------------- config.yaml
+CONFIG_FILE = Path(__file__).with_name("config.yaml")
+NUMBERS = (int, float)
+OPTIONAL_TEXT = (str, type(None))
+LIST = (list, type(None))
+SCHEMA = {  # section -> setting -> allowed types
+    "accept_eula": bool,
+    "modal": {"profile": OPTIONAL_TEXT, "app_name": str, "region": (str, list, type(None)),
+              "cpu": NUMBERS, "cpu_max": NUMBERS, "memory_gb": NUMBERS, "memory_max_gb": NUMBERS,
+              "nonpreemptible": bool},
+    "jvm": {"heap_gb": NUMBERS, "use_recommended_flags": bool, "extra_flags": LIST},
+    "server": {"idle_shutdown_minutes": NUMBERS, "snapshot_every_minutes": NUMBERS,
+               "keep_snapshots": int, "restart_every_hours": NUMBERS},
+    "players": {"operators": LIST, "whitelist": LIST},
+    "minecraft": {"version": str, "fabric_loader": str, "fabric_installer": str, "mods": LIST},
+    "properties": dict,
 }
 
-JVM_FLAGS = """
+# Set by this project because the Modal tunnel and the ./mc tool depend on them.
+MANAGED_PROPERTIES = {
+    "server-port": 25565, "server-ip": "",
+    "enable-rcon": "false", "enable-query": "false", "management-server-enabled": "false",
+}
+# Everything a 26.4.1 server writes to server.properties, used to catch typos.
+KNOWN_PROPERTIES = set("""
+accepts-transfers allow-flight allowed-connection-ids broadcast-console-to-ops broadcast-rcon-to-ops
+bug-report-link chat-spam-threshold-seconds command-spam-threshold-seconds difficulty
+enable-code-of-conduct enable-jmx-monitoring enable-legacy-status enable-query enable-rcon
+enable-status enforce-secure-profile enforce-whitelist entity-broadcast-range-percentage
+force-gamemode function-permission-level gamemode generate-structures generator-settings hardcore
+hide-online-players initial-disabled-packs initial-enabled-packs key-rotation-period-seconds
+level-name level-seed level-type log-ips management-server-allowed-origins
+management-server-enabled management-server-host management-server-port management-server-secret
+management-server-tls-enabled management-server-tls-keystore management-server-tls-keystore-password
+max-chained-neighbor-updates max-players max-tick-time max-world-size motd
+network-compression-threshold online-mode op-permission-level pause-when-empty-seconds
+player-idle-timeout prevent-proxy-connections query.port rate-limit rcon.password rcon.port
+region-file-compression require-resource-pack resource-pack resource-pack-id resource-pack-prompt
+resource-pack-sha1 server-ip server-port simulation-distance spawn-protection
+status-contact-details status-heartbeat-interval sync-chunk-writes text-filtering-config
+text-filtering-version use-native-transport view-distance white-list
+""".split())
+PLAYER_NAME = re.compile(r"[A-Za-z0-9_]{1,16}")
+
+
+def fail(message):
+    raise SystemExit(f"config.yaml: {message}")
+
+
+def warn(message):
+    print(f"config.yaml warning: {message}")
+
+
+def load_config(path=CONFIG_FILE):
+    try:
+        config = yaml.safe_load(path.read_text()) or {}
+    except FileNotFoundError:
+        fail(f"not found at {path}")
+    except yaml.YAMLError as error:
+        fail(f"is not valid YAML\n{error}")
+    if not isinstance(config, dict):
+        fail("must be a list of settings")
+    for key in config:
+        if key not in SCHEMA:
+            fail(f"unknown section '{key}' (allowed: {', '.join(SCHEMA)})")
+    for key, expected in SCHEMA.items():
+        if key not in config:
+            fail(f"missing '{key}'")
+        if isinstance(expected, dict):
+            section = config[key]
+            if not isinstance(section, dict):
+                fail(f"'{key}' must contain settings")
+            for name in section:
+                if name not in expected:
+                    fail(f"unknown setting '{key}.{name}' (allowed: {', '.join(expected)})")
+            for name, types in expected.items():
+                if name not in section:
+                    fail(f"missing '{key}.{name}'")
+                value = section[name]
+                if not isinstance(value, types) or (isinstance(value, bool) and types is NUMBERS):
+                    fail(f"'{key}.{name}' has the wrong kind of value: {value!r}")
+        elif not isinstance(config[key], expected):
+            fail(f"'{key}' has the wrong kind of value: {config[key]!r}")
+
+    m, jvm, srv = config["modal"], config["jvm"], config["server"]
+    if m["cpu"] < 0.125 or m["memory_gb"] < 1:
+        fail("modal.cpu must be at least 0.125 and modal.memory_gb at least 1")
+    if m["cpu_max"] < m["cpu"] or m["memory_max_gb"] < m["memory_gb"]:
+        fail("modal.cpu_max and modal.memory_max_gb must be at least modal.cpu and modal.memory_gb")
+    if not 1 <= jvm["heap_gb"] <= m["memory_gb"] - 2:
+        fail("jvm.heap_gb must be at least 1 and leave 2 GB of modal.memory_gb for Java itself")
+    for flag in jvm["extra_flags"] or []:
+        if not isinstance(flag, str) or not flag.startswith("-"):
+            fail(f"jvm.extra_flags: {flag!r} must be a Java option starting with '-'")
+        if flag.startswith(("-Xmx", "-Xms")):
+            fail(f"jvm.extra_flags: remove {flag!r} and set the memory with jvm.heap_gb instead")
+    if not 1 <= srv["restart_every_hours"] <= 23.5:
+        fail("server.restart_every_hours must be between 1 and 23.5 (Modal stops functions at 24h)")
+    if srv["snapshot_every_minutes"] < 1 or srv["idle_shutdown_minutes"] < 1 or srv["keep_snapshots"] < 1:
+        fail("server.snapshot_every_minutes, idle_shutdown_minutes and keep_snapshots must be at least 1")
+    for group in ("operators", "whitelist"):
+        for name in config["players"][group] or []:
+            if not isinstance(name, str) or not PLAYER_NAME.fullmatch(name):
+                fail(f"players.{group}: {name!r} is not a valid Minecraft username")
+    for name in config["minecraft"]["mods"] or []:
+        if not isinstance(name, str) or not name.startswith("https://") or not name.endswith(".jar") or "'" in name:
+            fail(f"minecraft.mods: {name!r} must be an https:// link to a .jar file")
+
+    for name, value in config["properties"].items():
+        if name in MANAGED_PROPERTIES:
+            fail(f"properties.{name} is set automatically (the Modal tunnel needs it); remove it")
+        if name.startswith(("rcon.", "query.", "management-server-")):
+            fail(f"properties.{name} has no effect here (rcon, query and the management server are off); remove it")
+        if name not in KNOWN_PROPERTIES:
+            warn(f"properties.{name} is not a known 26.4.1 setting; check the spelling")
+        if isinstance(value, (dict, list)) or "\n" in str(value) or "=" in name:
+            fail(f"properties.{name} must be a single value on one line")
+    return config
+
+
+def property_text(value):
+    if isinstance(value, bool):
+        return str(value).lower()
+    return "" if value is None else str(value)
+
+
+CONFIG = load_config()
+ACCEPT_EULA = CONFIG["accept_eula"]
+APP = CONFIG["modal"]["app_name"]  # also prefixes the Modal volume, dict and queue names
+REGION = CONFIG["modal"]["region"]
+CPU = (float(CONFIG["modal"]["cpu"]), float(CONFIG["modal"]["cpu_max"]))  # reserved, burst limit
+MEMORY = (int(CONFIG["modal"]["memory_gb"] * 1024), int(CONFIG["modal"]["memory_max_gb"] * 1024))  # MiB
+NONPREEMPTIBLE = CONFIG["modal"]["nonpreemptible"]
+HEAP = f"{int(CONFIG['jvm']['heap_gb'] * 1024)}M"
+IDLE_MINUTES = CONFIG["server"]["idle_shutdown_minutes"]
+SNAPSHOT_MINUTES = CONFIG["server"]["snapshot_every_minutes"]
+KEEP_SNAPSHOTS = CONFIG["server"]["keep_snapshots"]
+MAX_SESSION_HOURS = CONFIG["server"]["restart_every_hours"]
+OPERATORS = CONFIG["players"]["operators"] or []
+WHITELIST = CONFIG["players"]["whitelist"] or []
+MC_VERSION = CONFIG["minecraft"]["version"]
+FABRIC_LOADER = CONFIG["minecraft"]["fabric_loader"]
+FABRIC_INSTALLER = CONFIG["minecraft"]["fabric_installer"]
+MODS = CONFIG["minecraft"]["mods"] or []
+PROPERTIES = {name: property_text(value) for name, value in CONFIG["properties"].items()}
+PROPERTIES.update({name: property_text(value) for name, value in MANAGED_PROPERTIES.items()})
+
+# Aikar-style G1 tuning, as recommended by PaperMC for this Minecraft version.
+RECOMMENDED_FLAGS = """
 -XX:+UseCompactObjectHeaders -XX:+AlwaysPreTouch -XX:+DisableExplicitGC
 -XX:+PerfDisableSharedMem -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC
 -XX:G1HeapRegionSize=8M -XX:G1MaxNewSizePercent=40 -XX:G1MixedGCCountTarget=4
@@ -70,6 +171,7 @@ JVM_FLAGS = """
 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:G1ReservePercent=20
 -XX:InitiatingHeapOccupancyPercent=15 -XX:MaxTenuringThreshold=1 -XX:SurvivorRatio=32
 """.split()
+JVM_FLAGS = (RECOMMENDED_FLAGS if CONFIG["jvm"]["use_recommended_flags"] else []) + (CONFIG["jvm"]["extra_flags"] or [])
 
 # ---------------------------------------------------------------- modal objects
 FABRIC_URL = (
@@ -81,6 +183,7 @@ JRE_URL = "https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jre/hotspot
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("curl", "zstd", "ca-certificates")
+    .uv_pip_install("pyyaml==6.0.2")
     .run_commands(
         f"mkdir -p /opt/java && curl -fsSL '{JRE_URL}' | tar xz -C /opt/java --strip-components=1",
         f"mkdir -p /opt/mc/mods && curl -fsSL -o /opt/mc/server.jar '{FABRIC_URL}'",
@@ -89,6 +192,8 @@ image = (
         "cd /opt/mc && /opt/java/bin/java -jar server.jar nogui; "
         "rm -rf eula.txt server.properties logs; ls versions libraries",
     )
+    # Read at start-up, so editing config.yaml never rebuilds the image.
+    .add_local_file(CONFIG_FILE, "/root/config.yaml")
 )
 
 app = modal.App(APP, image=image)
@@ -231,6 +336,10 @@ def play(mc, address, deadline):
     """Run until something ends the session; returns the reason."""
     if not mc.wait_for(r"\]: Done \(", 300):
         return "crash"
+    for name in OPERATORS:  # names were validated in load_config
+        mc.console(f"op {name}")
+    for name in WHITELIST:
+        mc.console(f"whitelist add {name}")
     state.update({"status": "running", "address": address, "players": 0})
     print(f"[modal] READY: connect to {address}")
 
@@ -266,11 +375,12 @@ def play(mc, address, deadline):
 
 @app.function(
     region=REGION, cpu=CPU, memory=MEMORY, timeout=24 * 3600,
-    max_containers=1, single_use_containers=True, volumes={"/vol": volume},
+    max_containers=1, single_use_containers=True, nonpreemptible=NONPREEMPTIBLE,
+    volumes={"/vol": volume},
 )
 def serve(session: str):
     if not ACCEPT_EULA:
-        raise RuntimeError("Set ACCEPT_EULA = True in server.py to accept the Minecraft EULA")
+        raise RuntimeError("Set accept_eula: true in config.yaml to accept the Minecraft EULA")
     if state.get("session") != session:
         print("[modal] superseded by a newer start, exiting")
         return
